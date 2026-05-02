@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef, useCallback } from "react";
 import { ChatContext } from "./ChatContext";
 import type {
   ChatProviderProps,
@@ -21,7 +21,15 @@ export const ChatProvider = ({ children }: ChatProviderProps) => {
 
   const { socket, axios } = useAuth();
 
-  //function to get all users for sidebar
+  const selectedUserRef = useRef<User | null>(null);
+  const processedMessageIdsRef = useRef<Set<string>>(new Set());
+  const messageIdsBySenderRef = useRef<Record<string, Set<string>>>({});
+  const socketListenersRegisteredRef = useRef(false);
+
+  useEffect(() => {
+    selectedUserRef.current = selectedUser;
+  }, [selectedUser]);
+
   const getUsers = async () => {
     try {
       const { data } = await axios.get("/api/messages/users");
@@ -35,15 +43,21 @@ export const ChatProvider = ({ children }: ChatProviderProps) => {
     }
   };
 
-  //function to get messages for selected user
   const getMessages = async (userId: string) => {
     try {
       setLoadingMessages(true);
       const { data } = await axios.get(`/api/messages/${userId}`);
       if (data.success) {
-        setMessages(
-          Array.isArray(data.messages) ? data.messages : [data.messages]
-        );
+        const newMessages = Array.isArray(data.messages)
+          ? data.messages
+          : [data.messages];
+        setMessages(newMessages);
+
+        newMessages.forEach((msg: Message) => {
+          if (msg._id) {
+            processedMessageIdsRef.current.add(msg._id);
+          }
+        });
       }
     } catch (error) {
       toast.error((error as Error).message);
@@ -53,7 +67,6 @@ export const ChatProvider = ({ children }: ChatProviderProps) => {
     }
   };
 
-  //function to send message to selected user
   const sendMessage = async (messageData: MessageDataType) => {
     try {
       setSendingMessage(true);
@@ -63,7 +76,11 @@ export const ChatProvider = ({ children }: ChatProviderProps) => {
       );
 
       if (data.success) {
-        setMessages((prevMessage) => [...prevMessage, data.newMessage]);
+        const newMessage = data.newMessage;
+        if (newMessage._id) {
+          processedMessageIdsRef.current.add(newMessage._id);
+        }
+        setMessages((prevMessage) => [...prevMessage, newMessage]);
         setSendingMessage(false);
       } else {
         toast.error(data.message);
@@ -87,15 +104,15 @@ export const ChatProvider = ({ children }: ChatProviderProps) => {
     }
   };
 
-  const handleMessageSeen = ({ messageId }: { messageId: string }) => {
+  const handleMessageSeen = useCallback(({ messageId }: { messageId: string }) => {
     setMessages((prevMessages) =>
       prevMessages.map((msg) =>
         msg._id === messageId ? { ...msg, seen: true } : msg
       )
     );
-  };
+  }, []);
 
-  const handleMessagesSeen = ({
+  const handleMessagesSeen = useCallback(({
     senderId,
     receiverId,
   }: {
@@ -109,25 +126,63 @@ export const ChatProvider = ({ children }: ChatProviderProps) => {
           : msg
       )
     );
-  };
+  }, []);
+
+  const handleNewMessage = useCallback((newMessage: Message) => {
+    const currentSelectedUser = selectedUserRef.current;
+    const messageId = newMessage._id;
+
+    if (!messageId) {
+      console.warn("Received message without _id, skipping");
+      return;
+    }
+
+    if (processedMessageIdsRef.current.has(messageId)) {
+      console.log(`Duplicate message detected: ${messageId}, skipping`);
+      return;
+    }
+
+    processedMessageIdsRef.current.add(messageId);
+
+    const isCurrentUserMessage =
+      currentSelectedUser && newMessage.senderId === currentSelectedUser._id;
+
+    if (isCurrentUserMessage) {
+      newMessage.seen = true;
+      setMessages((prevMessages) => [...prevMessages, newMessage]);
+      axios.put(`/api/messages/mark/${newMessage._id}`).catch(console.error);
+    } else {
+      const senderId = newMessage.senderId;
+      if (!senderId) return;
+
+      if (!messageIdsBySenderRef.current[senderId]) {
+        messageIdsBySenderRef.current[senderId] = new Set();
+      }
+
+      if (messageIdsBySenderRef.current[senderId].has(messageId)) {
+        console.log(`Message ${messageId} already counted for sender ${senderId}, skipping`);
+        return;
+      }
+
+      messageIdsBySenderRef.current[senderId].add(messageId);
+
+      setUnseenMessages((prevUnseenMessages) => ({
+        ...prevUnseenMessages,
+        [senderId]: prevUnseenMessages[senderId]
+          ? prevUnseenMessages[senderId] + 1
+          : 1,
+      }));
+    }
+  }, [axios]);
 
   useEffect(() => {
     if (!socket) return;
 
-    const handleNewMessage = (newMessage: Message) => {
-      if (selectedUser && newMessage.senderId === selectedUser._id) {
-        newMessage.seen = true;
-        setMessages((prevMessages) => [...prevMessages, newMessage]);
-        axios.put(`/api/messages/mark/${newMessage._id}`);
-      } else {
-        setUnseenMessages((prevUnseenMessages) => ({
-          ...prevUnseenMessages,
-          [newMessage.senderId]: prevUnseenMessages[newMessage.senderId]
-            ? prevUnseenMessages[newMessage.senderId] + 1
-            : 1,
-        }));
-      }
-    };
+    if (socketListenersRegisteredRef.current) {
+      return;
+    }
+
+    socketListenersRegisteredRef.current = true;
 
     socket.off("newMessage");
     socket.on("newMessage", handleNewMessage);
@@ -142,8 +197,9 @@ export const ChatProvider = ({ children }: ChatProviderProps) => {
       socket.off("newMessage", handleNewMessage);
       socket.off("messageSeen", handleMessageSeen);
       socket.off("messagesSeen", handleMessagesSeen);
+      socketListenersRegisteredRef.current = false;
     };
-  }, [socket, selectedUser]);
+  }, [socket, handleNewMessage, handleMessageSeen, handleMessagesSeen]);
 
   useEffect(() => {
     if (selectedUser) {

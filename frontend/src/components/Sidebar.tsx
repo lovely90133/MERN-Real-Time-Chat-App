@@ -11,7 +11,6 @@ const Sidebar = () => {
     setSelectedUser,
     users,
     unseenMessages,
-    setUnseenMessages,
   } = useChat();
   const { logout, onlineUsers } = useAuth();
 
