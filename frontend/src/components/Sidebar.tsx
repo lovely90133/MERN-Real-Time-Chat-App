@@ -86,7 +86,6 @@ const Sidebar = () => {
           <div
             onClick={() => {
               setSelectedUser(user);
-              setUnseenMessages((prev) => ({ ...prev, [user._id]: 0 }));
             }}
             key={index}
             className={`relative flex items-center gap-2 sm:gap-3 p-2 sm:p-3 pl-3 sm:pl-4 rounded cursor-pointer transition-colors hover:bg-[#282142]/30 ${

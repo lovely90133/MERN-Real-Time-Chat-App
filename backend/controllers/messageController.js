@@ -49,10 +49,27 @@ export const getMessages = async (req, res) => {
         { senderId: selectedUserId, receiverId: myId },
       ],
     });
+
+    const hasUnseenMessages = await Message.exists({
+      senderId: selectedUserId,
+      receiverId: myId,
+      seen: false,
+    });
+
     await Message.updateMany(
       { senderId: selectedUserId, receiverId: myId },
       { seen: true }
     );
+
+    if (hasUnseenMessages) {
+      const senderSocketId = userSocketMap[selectedUserId];
+      if (senderSocketId) {
+        io.to(senderSocketId).emit("messagesSeen", {
+          senderId: selectedUserId,
+          receiverId: myId,
+        });
+      }
+    }
 
     res.json({ success: true, messages });
   } catch (error) {
@@ -73,6 +90,44 @@ export const markMessageAsSeen = async (req, res) => {
         message: "Message not found",
       });
     }
+
+    const senderSocketId = userSocketMap[message.senderId];
+    if (senderSocketId) {
+      io.to(senderSocketId).emit("messageSeen", {
+        messageId: message._id,
+        receiverId: req.user._id,
+      });
+    }
+
+    res.status(200).json({ success: true });
+  } catch (error) {
+    console.log(error.message);
+    res.json({
+      success: false,
+      message: error.message,
+    });
+  }
+};
+
+//api to mark all messages from a user as seen
+export const markAllMessagesAsSeen = async (req, res) => {
+  try {
+    const { id: senderId } = req.params;
+    const receiverId = req.user._id;
+
+    await Message.updateMany(
+      { senderId, receiverId, seen: false },
+      { seen: true }
+    );
+
+    const senderSocketId = userSocketMap[senderId];
+    if (senderSocketId) {
+      io.to(senderSocketId).emit("messagesSeen", {
+        senderId,
+        receiverId,
+      });
+    }
+
     res.status(200).json({ success: true });
   } catch (error) {
     console.log(error.message);

@@ -75,10 +75,46 @@ export const ChatProvider = ({ children }: ChatProviderProps) => {
     }
   };
 
-  //function to subscribe to messages for selected user
-  const subscribeToMessage = async () => {
+  const markMessagesAsSeen = async (userId: string) => {
+    try {
+      await axios.put(`/api/messages/mark-all/${userId}`);
+      setUnseenMessages((prev) => ({
+        ...prev,
+        [userId]: 0,
+      }));
+    } catch (error) {
+      console.log(error);
+    }
+  };
+
+  const handleMessageSeen = ({ messageId }: { messageId: string }) => {
+    setMessages((prevMessages) =>
+      prevMessages.map((msg) =>
+        msg._id === messageId ? { ...msg, seen: true } : msg
+      )
+    );
+  };
+
+  const handleMessagesSeen = ({
+    senderId,
+    receiverId,
+  }: {
+    senderId: string;
+    receiverId: string;
+  }) => {
+    setMessages((prevMessages) =>
+      prevMessages.map((msg) =>
+        msg.senderId === senderId && msg.receiverId === receiverId
+          ? { ...msg, seen: true }
+          : msg
+      )
+    );
+  };
+
+  useEffect(() => {
     if (!socket) return;
-    socket.on("newMessage", (newMessage) => {
+
+    const handleNewMessage = (newMessage: Message) => {
       if (selectedUser && newMessage.senderId === selectedUser._id) {
         newMessage.seen = true;
         setMessages((prevMessages) => [...prevMessages, newMessage]);
@@ -91,19 +127,29 @@ export const ChatProvider = ({ children }: ChatProviderProps) => {
             : 1,
         }));
       }
-    });
-  };
+    };
 
-  //function to unsubscribe from messages
-  const unsubscribeFromMessages = async () => {
-    if (socket) socket.off("newMessage");
-  };
-  useEffect(() => {
-    subscribeToMessage();
+    socket.off("newMessage");
+    socket.on("newMessage", handleNewMessage);
+
+    socket.off("messageSeen");
+    socket.on("messageSeen", handleMessageSeen);
+
+    socket.off("messagesSeen");
+    socket.on("messagesSeen", handleMessagesSeen);
+
     return () => {
-      unsubscribeFromMessages();
+      socket.off("newMessage", handleNewMessage);
+      socket.off("messageSeen", handleMessageSeen);
+      socket.off("messagesSeen", handleMessagesSeen);
     };
   }, [socket, selectedUser]);
+
+  useEffect(() => {
+    if (selectedUser) {
+      markMessagesAsSeen(selectedUser._id);
+    }
+  }, [selectedUser]);
 
   const value = {
     loadingMessages,
