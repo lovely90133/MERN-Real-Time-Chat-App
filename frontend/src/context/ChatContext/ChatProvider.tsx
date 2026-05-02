@@ -24,7 +24,20 @@ export const ChatProvider = ({ children }: ChatProviderProps) => {
   const selectedUserRef = useRef<User | null>(null);
   const processedMessageIdsRef = useRef<Set<string>>(new Set());
   const messageIdsBySenderRef = useRef<Record<string, Set<string>>>({});
-  const socketListenersRegisteredRef = useRef(false);
+  const currentSocketRef = useRef<typeof socket | null>(null);
+  const handlersRef = useRef({
+    handleNewMessage: handleNewMessage,
+    handleMessageSeen: handleMessageSeen,
+    handleMessagesSeen: handleMessagesSeen,
+  });
+
+  useEffect(() => {
+    handlersRef.current = {
+      handleNewMessage,
+      handleMessageSeen,
+      handleMessagesSeen,
+    };
+  }, [handleNewMessage, handleMessageSeen, handleMessagesSeen]);
 
   useEffect(() => {
     selectedUserRef.current = selectedUser;
@@ -178,28 +191,27 @@ export const ChatProvider = ({ children }: ChatProviderProps) => {
   useEffect(() => {
     if (!socket) return;
 
-    if (socketListenersRegisteredRef.current) {
-      return;
+    const { handleNewMessage, handleMessageSeen, handleMessagesSeen } = handlersRef.current;
+
+    if (currentSocketRef.current && currentSocketRef.current !== socket) {
+      currentSocketRef.current.off("newMessage", handleNewMessage);
+      currentSocketRef.current.off("messageSeen", handleMessageSeen);
+      currentSocketRef.current.off("messagesSeen", handleMessagesSeen);
     }
 
-    socketListenersRegisteredRef.current = true;
-
-    socket.off("newMessage");
     socket.on("newMessage", handleNewMessage);
-
-    socket.off("messageSeen");
     socket.on("messageSeen", handleMessageSeen);
-
-    socket.off("messagesSeen");
     socket.on("messagesSeen", handleMessagesSeen);
+
+    currentSocketRef.current = socket;
 
     return () => {
       socket.off("newMessage", handleNewMessage);
       socket.off("messageSeen", handleMessageSeen);
       socket.off("messagesSeen", handleMessagesSeen);
-      socketListenersRegisteredRef.current = false;
+      currentSocketRef.current = null;
     };
-  }, [socket, handleNewMessage, handleMessageSeen, handleMessagesSeen]);
+  }, [socket]);
 
   useEffect(() => {
     if (selectedUser) {
